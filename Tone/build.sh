@@ -12,7 +12,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>MonitorControlTone</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSUIElement</key><true/>
-<key>CFBundleShortVersionString</key><string>0.1.1</string>
+<key>CFBundleShortVersionString</key><string>0.1.2</string>
 <key>CFBundleVersion</key><string>1</string>
 </dict></plist>
 PLIST

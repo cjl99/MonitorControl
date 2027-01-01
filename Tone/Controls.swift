@@ -8,6 +8,16 @@ final class Controls: ObservableObject {
   @Published var comparing = false
   @Published var saved: Tone?
   @Published var ramp: Ramp?
+  @Published var hdr = false
+  @Published var software = false
+  @Published var level = 100.0
+  private let dimmer = Dimmer()
+
+  func dim(_ value: Double) {
+    level = value
+    dimmer.update(panel, level: value)
+  }
+
   private var original = [String: [UInt8: Int]]()
   private let queue = DispatchQueue(label: "Tone.DDC")
   private var generation = 0
@@ -24,7 +34,18 @@ final class Controls: ObservableObject {
       tone = Tone()
       ramp = nil
     }
+    let newHDR = next.map { CGSIsHDRSupported($0.id) && CGSIsHDREnabled($0.id) } ?? false
+    if panel?.key != next?.key || hdr != newHDR {
+      hdr = newHDR
+      software = newHDR && next.map { CGDisplayIsInMirrorSet($0.id) == 0 } == true
+      level = 100
+    }
+    if let next, CGDisplayIsInMirrorSet(next.id) != 0 {
+      software = false
+      level = 100
+    }
     panel = next
+    dim(level)
     hardware = [:]
     confirmed = [:]
     writing.removeAll()
@@ -81,7 +102,7 @@ final class Controls: ObservableObject {
         if actual != value {
           self.message = (code == 16 ? "亮度" : "对比度") + "未确认，请重新读取"
         } else if self.writing.isEmpty {
-          self.message = "已从显示器读回确认"
+          self.message = "已读取 DDC 数值"
         }
       }
     }
@@ -112,6 +133,7 @@ final class Controls: ObservableObject {
   }
 
   func reset() {
+    dim(100)
     select(Tone())
     guard let panel else { return }
     for (code, value) in original[panel.key] ?? [:]
@@ -175,10 +197,41 @@ struct ControlsView: View {
       }
       GroupBox {
         VStack(spacing: 10) {
-          hardware("亮度", 16)
+          if let panel = model.panel, CGDisplayIsInMirrorSet(panel.id) == 0 {
+            Picker(
+              "调光方式",
+              selection: Binding(
+                get: { model.software },
+                set: {
+                  model.dim(100)
+                  model.software = $0
+                })
+            ) {
+              Text("硬件背光").tag(false)
+              Text("软件调暗").tag(true)
+            }.pickerStyle(.segmented).labelsHidden()
+          }
+          if model.hdr {
+            Text("HDR 已开启，DDC 数值可能与实际背光不一致。")
+              .font(.caption).foregroundStyle(.orange)
+          }
+          if model.software {
+            HStack {
+              Text("亮度").frame(width: 42, alignment: .leading)
+              Slider(
+                value: Binding(get: { model.level }, set: { model.dim($0.rounded()) }), in: 20...100
+              )
+              .accessibilityLabel("软件亮度")
+              Text(String(Int(model.level))).monospacedDigit().frame(
+                width: 36, alignment: .trailing)
+            }
+            Text("100 为原始画面，向左调暗。退出时自动恢复。").font(.caption).foregroundStyle(.secondary)
+          } else {
+            hardware("亮度", 16)
+          }
           hardware("对比度", 18)
           HStack {
-            Text("硬件回读")
+            Text("DDC 回读")
             Spacer()
             Text(
               "亮度 \(model.confirmed[16].map(String.init) ?? "—")    对比度 \(model.confirmed[18].map(String.init) ?? "—")"
@@ -186,7 +239,7 @@ struct ControlsView: View {
           }.font(.caption).foregroundStyle(.secondary)
         }.padding(8)
       } label: {
-        Text("显示器硬件").font(.subheadline.bold())
+        Text(model.hdr ? "亮度与对比度 · HDR" : "亮度与对比度 · SDR").font(.subheadline.bold())
       }
       GroupBox {
         VStack(alignment: .leading, spacing: 12) {

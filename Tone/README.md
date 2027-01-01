@@ -7,3 +7,5 @@ This pilot targets a single Dell U2723QE (10ac/426d). It enables DDC only with a
 Warmth is a relative RGB adjustment, not calibrated Kelvin. Save stores one color preset locally per display serial. Close the window to keep the adjustment active and use the sun icon to reopen. Quit restores the original transfer table. Avoid other gamma controls during testing.
 
 For an interactive hardware test, quit Tone and run `"$HOME/Applications/MonitorControl Tone.app/Contents/MacOS/MonitorControlTone" --check`. This briefly adjusts warmth and brightness by one brightness step, verifies readback and attempts to restore both. A nonzero exit indicates a failed check.
+
+In HDR mode, DDC readback does not establish actual backlight output. Tone defaults to software dimming on an unmirrored HDR screen. A click-through shade covers only that display. Set the slider to 100, switch to hardware, or quit to remove it. This reduces image brightness without changing the monitor's power or backlight setting. The contrast slider always uses DDC.
