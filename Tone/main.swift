@@ -32,7 +32,7 @@ final class App: NSObject, NSApplicationDelegate {
     window.styleMask = [.titled, .closable]
     window.isReleasedWhenClosed = false
     window.center()
-    show()
+    if !CommandLine.arguments.contains("--background") { show() }
     NotificationCenter.default.addObserver(
       self, selector: #selector(changed), name: NSApplication.didChangeScreenParametersNotification,
       object: nil)
@@ -52,7 +52,7 @@ final class App: NSObject, NSApplicationDelegate {
   }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
-    show()
+    if !CommandLine.arguments.contains("--background") { show() }
     return true
   }
   func applicationWillTerminate(_ notification: Notification) { model.restoreColor() }

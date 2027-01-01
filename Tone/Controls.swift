@@ -7,6 +7,29 @@ final class Controls: ObservableObject {
   @Published var message = ""
   @Published var comparing = false
   @Published var saved: Tone?
+  @Published var automatic = false
+  private var savedHardware = [UInt8: Int]()
+
+  func setAutomatic(_ enabled: Bool) {
+    guard let panel, panel.serial != 0 else { return }
+    if enabled {
+      guard confirmed.count == 2, writing.isEmpty, !comparing else {
+        message = "请等待读取完成，并关闭对比原色"
+        return
+      }
+      save()
+    }
+    automatic = enabled
+    UserDefaults.standard.set(enabled, forKey: panel.key + ".automatic")
+  }
+
+  func recall() {
+    guard let saved else { return }
+    select(saved)
+    for (code, value) in savedHardware where hardware[code] != value {
+      write(code, value)
+    }
+  }
   @Published var ramp: Ramp?
   @Published var hdr = false
   @Published var software = false
@@ -25,7 +48,7 @@ final class Controls: ObservableObject {
   private var writing = Set<UInt8>()
   private var pending = [UInt8: Int]()
 
-  func connect() {
+  func connect(restore: Bool = true, retries: Int = 3) {
     let next = Panel.find()
     generation += 1
     let session = generation
@@ -36,12 +59,13 @@ final class Controls: ObservableObject {
     }
     // CGSIsHDREnabled can stay true after the user switches the Dell to SDR.
     // Potential headroom follows the selected output mode even on an idle desktop.
-    let newHDR = next.map { panel in
-      NSScreen.screens.contains { screen in
-        screen.deviceDescription[.init("NSScreenNumber")] as? UInt32 == panel.id
-          && screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1
-      }
-    } ?? false
+    let newHDR =
+      next.map { panel in
+        NSScreen.screens.contains { screen in
+          screen.deviceDescription[.init("NSScreenNumber")] as? UInt32 == panel.id
+            && screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1
+        }
+      } ?? false
     if panel?.key != next?.key || hdr != newHDR {
       hdr = newHDR
       software = newHDR && next.map { CGDisplayIsInMirrorSet($0.id) == 0 } == true
@@ -66,8 +90,20 @@ final class Controls: ObservableObject {
     saved = UserDefaults.standard.data(forKey: next.key).flatMap {
       try? JSONDecoder().decode(Tone.self, from: $0)
     }
+    let prefs = UserDefaults.standard
+    automatic = next.serial != 0 && prefs.bool(forKey: next.key + ".automatic")
+    savedHardware = [:]
+    for code: UInt8 in [16, 18] {
+      if let value = prefs.object(forKey: next.key + ".ddc.\(code)") as? Int,
+        (0...100).contains(value)
+      {
+        savedHardware[code] = value
+      }
+    }
+    let autoLoad = restore && automatic && saved != nil && CGDisplayIsInMirrorSet(next.id) == 0
+    if autoLoad, let saved { tone = saved }
     message = "正在读取显示器…"
-    if tone != Tone() { apply() }
+    if tone != Tone() || autoLoad { apply() }
     queue.async {
       let values = [UInt8(16), 18].reduce(into: [UInt8: Int]()) { $0[$1] = next.read($1) }
       DispatchQueue.main.async {
@@ -76,6 +112,19 @@ final class Controls: ObservableObject {
         self.confirmed = values
         for (code, value) in values where self.original[next.key]?[code] == nil {
           self.original[next.key, default: [:]][code] = value
+        }
+        if autoLoad && (values.count < 2 || self.ramp == nil) && retries > 0 {
+          self.message = "正在等待显示器就绪…"
+          DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            guard session == self.generation else { return }
+            self.connect(retries: retries - 1)
+          }
+          return
+        }
+        if autoLoad {
+          for (code, value) in self.savedHardware where values[code] != value {
+            self.write(code, value)
+          }
         }
         self.message = values.count == 2 ? "已连接 · DDC/CI" : "硬件控制不可用，请检查 DDC/CI"
       }
@@ -136,7 +185,11 @@ final class Controls: ObservableObject {
     guard let panel, let data = try? JSONEncoder().encode(tone) else { return }
     UserDefaults.standard.set(data, forKey: panel.key)
     saved = tone
-    message = "已保存冷暖和 RGB 到「我的」"
+    for (code, value) in confirmed {
+      savedHardware[code] = value
+      UserDefaults.standard.set(value, forKey: panel.key + ".ddc.\(code)")
+    }
+    message = "已保存到「我的」"
   }
 
   func reset() {
@@ -197,7 +250,7 @@ struct ControlsView: View {
         }
         Spacer()
         Button {
-          model.connect()
+          model.connect(restore: false)
         } label: {
           Image(systemName: "arrow.clockwise")
         }.help("重新读取")
@@ -254,10 +307,10 @@ struct ControlsView: View {
             Button("原色") { model.select(Tone()) }
             Button("阅读") { model.select(Tone(warmth: 22)) }
             Button("夜间") { model.select(Tone(warmth: 55)) }
-            Button("我的") { if let saved = model.saved { model.select(saved) } }.disabled(
+            Button("我的") { model.recall() }.disabled(
               model.saved == nil)
             Spacer()
-            Button("保存") { model.save() }.help("保存当前冷暖和 RGB 到「我的」")
+            Button("保存") { model.save() }.help("保存硬件亮度、对比度、冷暖和 RGB 到「我的」")
           }
           color("冷暖", \.warmth, .orange)
           HStack {
@@ -288,6 +341,12 @@ struct ControlsView: View {
         Text("软件调色").font(.subheadline.bold())
       }
       .disabled(model.panel == nil || model.ramp == nil)
+      Toggle(
+        "连接这台显示器时自动应用「我的」",
+        isOn: Binding(
+          get: { model.automatic }, set: { model.setAutomatic($0) }
+        )
+      ).disabled((model.panel?.serial ?? 0) == 0)
       Text("退出时恢复原色，硬件亮度和对比度会保留。").font(.caption).foregroundStyle(.secondary)
       HStack {
         Button("恢复启动时设置") { model.reset() }.disabled(model.panel == nil)
