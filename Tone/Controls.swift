@@ -34,7 +34,14 @@ final class Controls: ObservableObject {
       tone = Tone()
       ramp = nil
     }
-    let newHDR = next.map { CGSIsHDRSupported($0.id) && CGSIsHDREnabled($0.id) } ?? false
+    // CGSIsHDREnabled can stay true after the user switches the Dell to SDR.
+    // Potential headroom follows the selected output mode even on an idle desktop.
+    let newHDR = next.map { panel in
+      NSScreen.screens.contains { screen in
+        screen.deviceDescription[.init("NSScreenNumber")] as? UInt32 == panel.id
+          && screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1
+      }
+    } ?? false
     if panel?.key != next?.key || hdr != newHDR {
       hdr = newHDR
       software = newHDR && next.map { CGDisplayIsInMirrorSet($0.id) == 0 } == true
